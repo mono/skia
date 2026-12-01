@@ -5,12 +5,15 @@
  * found in the LICENSE file.
  */
 
+#include "src/core/SkPathPriv.h"
+
 #include "include/core/SkPathTypes.h"
+#include "include/core/SkSpan.h"
+#include "include/private/SkOnlyStackAllocatable.h"
 #include "include/private/SkPathRef.h"
 #include "include/private/SkTDArray.h"
 #include "src/core/SkCubicClipper.h"
 #include "src/core/SkGeometry.h"
-#include "src/core/SkPathPriv.h"
 #include "src/core/SkPointPriv.h"
 
 #include <algorithm>
@@ -745,6 +748,8 @@ static SkPathFirstDirection crossToDir(SkScalar cross) {
 
 class ContourIter {
 public:
+    SK_ONLY_STACK_ALLOCATABLE;
+
     ContourIter(SkSpan<const SkPoint>, SkSpan<const SkPathVerb>, SkSpan<const float> conicWeights);
 
     bool done() const { return fDone; }
@@ -921,7 +926,7 @@ static SkScalar eval_cubic_pts(SkScalar c0, SkScalar c1, SkScalar c2, SkScalar c
     return poly_eval(A, B, C, D, t);
 }
 
-template <size_t N> static void find_minmax(const SkPoint pts[],
+template <size_t N> static void find_minmax(SkSpan<const SkPoint, N> pts,
                                             SkScalar* minPtr, SkScalar* maxPtr) {
     SkScalar min, max;
     min = max = pts[0].fX;
@@ -941,7 +946,10 @@ static bool checkOnCurve(SkScalar x, SkScalar y, const SkPoint& start, const SkP
     }
 }
 
-static int winding_mono_cubic(const SkPoint pts[], SkScalar x, SkScalar y, int* onCurveCount) {
+static int winding_mono_cubic(SkSpan<const SkPoint, 4> pts,
+                              SkScalar x,
+                              SkScalar y,
+                              int* onCurveCount) {
     SkScalar y0 = pts[0].fY;
     SkScalar y3 = pts[3].fY;
 
@@ -964,7 +972,7 @@ static int winding_mono_cubic(const SkPoint pts[], SkScalar x, SkScalar y, int* 
 
     // quickreject or quickaccept
     SkScalar min, max;
-    find_minmax<4>(pts, &min, &max);
+    find_minmax(pts, &min, &max);
     if (x < min) {
         return 0;
     }
@@ -992,17 +1000,19 @@ static int winding_cubic(SkSpan<const SkPoint> pts, SkScalar x, SkScalar y, int*
     int n = SkChopCubicAtYExtrema(pts.data(), dst.data());
     int w = 0;
     for (int i = 0; i <= n; ++i) {
-        w += winding_mono_cubic(&dst[i * 3], x, y, onCurveCount);
+        w += winding_mono_cubic(SkSpan(dst).subspan(i * 3).first<4>(),
+                                x, y, onCurveCount);
     }
     return w;
 }
 
-static double conic_eval_numerator(const SkScalar src[], SkScalar w, SkScalar t) {
-    SkASSERT(src);
+// Only the x coordinates of 'pts' are used: both callers compare against x, so this is the
+// numerator of the rational x(t) for weight 'w'.
+static double conic_eval_numerator(SkSpan<const SkPoint, 3> pts, SkScalar w, SkScalar t) {
     SkASSERT(t >= 0 && t <= 1);
-    SkScalar src2w = src[2] * w;
-    SkScalar C = src[0];
-    SkScalar A = src[4] - 2 * src2w + C;
+    SkScalar src2w = pts[1].fX * w;
+    SkScalar C = pts[0].fX;
+    SkScalar A = pts[2].fX - 2 * src2w + C;
     SkScalar B = 2 * (src2w - C);
     return poly_eval(A, B, C, t);
 }
@@ -1054,7 +1064,7 @@ static int winding_mono_conic(const SkConic& conic, SkScalar x, SkScalar y, int*
         xt = pts[1 - dir].fX;
     } else {
         SkScalar t = roots[0];
-        xt = conic_eval_numerator(&pts[0].fX, conic.fW, t) / conic_eval_denominator(conic.fW, t);
+        xt = conic_eval_numerator(conic.fPts, conic.fW, t) / conic_eval_denominator(conic.fW, t);
     }
     if (SkScalarNearlyEqual(xt, x)) {
         if (x != pts[2].fX || y != pts[2].fY) {  // don't test end points; they're start points
@@ -1215,7 +1225,7 @@ static void tangent_cubic(SkSpan<const SkPoint> pts, SkScalar x, SkScalar y,
     std::array<SkPoint, 10> dst;
     int n = SkChopCubicAtYExtrema(pts.data(), dst.data());
     for (int i = 0; i <= n; ++i) {
-        SkPoint* c = &dst[i * 3];
+        SkSpan<const SkPoint, 4> c = SkSpan(dst).subspan(i * 3).first<4>();
         SkScalar t;
         if (!SkCubicClipper::ChopMonoAtY(c, y, &t)) {
             continue;
@@ -1225,7 +1235,7 @@ static void tangent_cubic(SkSpan<const SkPoint> pts, SkScalar x, SkScalar y,
             continue;
         }
         SkVector tangent;
-        SkEvalCubicAt(c, t, nullptr, &tangent, nullptr);
+        SkEvalCubicAt(c.data(), t, nullptr, &tangent, nullptr);
         tangents->push_back(tangent);
     }
 }
@@ -1248,7 +1258,7 @@ static void tangent_conic(SkSpan<const SkPoint> pts, SkScalar x, SkScalar y, SkS
     int n = SkFindUnitQuadRoots(A, 2 * B, C, roots.data());
     for (int index = 0; index < n; ++index) {
         SkScalar t = roots[index];
-        SkScalar xt = conic_eval_numerator(&pts[0].fX, w, t) / conic_eval_denominator(w, t);
+        SkScalar xt = conic_eval_numerator(pts.first<3>(), w, t) / conic_eval_denominator(w, t);
         if (!SkScalarNearlyEqual(x, xt)) {
             continue;
         }

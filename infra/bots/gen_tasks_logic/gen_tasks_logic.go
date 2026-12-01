@@ -858,7 +858,6 @@ var androidDeviceInfos = map[string][]string{
 	"Pixel3a":         {"sargo", "QP1A.190711.020"},
 	"Pixel4":          {"flame", "RPB2.200611.009"}, // R Preview
 	"Pixel4a":         {"sunfish", "AOSP.MASTER"},   // Pixel4a flashed with an Android HWASan build.
-	"Pixel4XL":        {"coral", "QD1A.190821.011.C4"},
 	"Pixel5":          {"redfin", "SP2A.220305.012"},
 	"Pixel6":          {"oriole", "SD1A.210817.037"},
 	"Pixel7":          {"panther", "AP4A.241205.013"},
@@ -1267,7 +1266,7 @@ func (b *jobBuilder) compile() string {
 		b.cas(casSpec)
 		b.serviceAccount(b.cfg.ServiceAccountCompile)
 		b.swarmDimensions()
-		if b.ExtraConfig("Docker", "LottieWeb", "CMake") || b.Compiler("EMCC") {
+		if b.ExtraConfig("Docker", "LottieWeb", "CMake") {
 			b.usesDocker()
 			b.cache(CACHES_DOCKER...)
 		}

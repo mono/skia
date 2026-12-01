@@ -55,6 +55,7 @@
 #include "src/gpu/graphite/task/CopyTask.h"
 #include "src/gpu/graphite/task/SynchronizeToCpuTask.h"
 #include "src/gpu/graphite/task/UploadTask.h"
+#include "src/partition_alloc/raw_ptr.h"
 
 #include <array>
 
@@ -97,6 +98,7 @@ SkColorType renderable_colortype(SkColorType srcCT, SkColorType dstCT) {
         // this copied image will be read back to the CPU, it's best to match the color type's
         // channel ordering.
         case kRGB_888x_SkColorType:       return kRGBA_8888_SkColorType;
+        case kBGR_888x_SkColorType:       return kBGRA_8888_SkColorType;
 
         // Normally kGray is never renderable from arbitrary RGB color data because calculating the
         // luminance/gray level is a dot product. However, if the source color type is also gray,
@@ -805,7 +807,7 @@ public:
     }
 
 private:
-    skgpu::graphite::Recorder* fRecorder;
+    raw_ptr<skgpu::graphite::Recorder> fRecorder;
 };
 
 } // anonymous namespace

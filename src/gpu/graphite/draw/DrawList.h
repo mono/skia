@@ -22,6 +22,8 @@
 #include "src/gpu/graphite/geom/Rect.h"
 #include "src/gpu/graphite/geom/Transform.h"
 #include "src/gpu/graphite/layout/PipelineData.h"
+#include "src/partition_alloc/raw_ptr.h"
+#include "src/partition_alloc/raw_ptr_exclusion.h"
 
 #include <cstdint>
 #include <limits>
@@ -91,7 +93,8 @@ public:
                                            DrawContext* drawContext,
                                            sk_sp<TextureProxy> target,
                                            const SkImageInfo& targetInfo,
-                                           DstReadStrategy dstReadStrategy) override;
+                                           DstReadStrategy dstReadStrategy,
+                                           const SkIRect& dstCopyBounds) override;
 
     // Discard all previously recorded draws and set to the requested load op (with optional clear
     // color).
@@ -100,17 +103,23 @@ public:
 private:
     struct Draw {
     public:
-        Draw(const Renderer* renderer, const Transform& transform, const Geometry& geometry,
-             const Clip& clip, DrawOrder order, BarrierType barrierBeforeDraws,
+        Draw(const Renderer* renderer,
+             const Transform& transform,
+             const Geometry& geometry,
+             const Clip& clip,
+             DrawOrder order,
+             BarrierType barrierBeforeDraws,
+             bool readsDst,
              const StrokeStyle* stroke)
                 : fRenderer(renderer)
-                , fDrawParams(transform, geometry, clip, order, stroke, barrierBeforeDraws) {}
+                , fDrawParams(
+                          transform, geometry, clip, order, stroke, barrierBeforeDraws, readsDst) {}
 
         const Renderer* renderer()              const { return fRenderer;   }
         const DrawParams& drawParams()          const { return fDrawParams; }
 
     private:
-        const Renderer* fRenderer;
+        raw_ptr<const Renderer> fRenderer;
         DrawParams fDrawParams;
     };
 
@@ -206,7 +215,8 @@ private:
         uint64_t fUniformKey;
 
         // Backpointer to the draw that produced the sort key
-        const Draw* fDraw;
+        // RAW_PTR_EXCLUSION: SortKeys must be trivially destructible; only in a stack-local vector.
+        RAW_PTR_EXCLUSION const Draw* fDraw;
 
 // https://issues.skia.org/issues/485303056
 #if defined(__clang__)

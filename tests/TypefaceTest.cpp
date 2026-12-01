@@ -15,6 +15,7 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkScalar.h"
+#include "include/core/SkSpan.h"
 #include "include/core/SkStream.h"
 #include "include/core/SkString.h"
 #include "include/core/SkTypeface.h"
@@ -38,11 +39,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -644,12 +647,14 @@ DEF_TEST(TypefaceAxesParameters, reporter) {
     // Since this is a limitation of the underlying implementation, for now allow the test to pass
     // with the axis tag count (as opposed to the axis count). Eventually all implementations should
     // pass this test without 'alsoAcceptedAxisTagCount'.
-    auto test = [&](SkTypeface* typeface, const Axis* expected, int expectedCount,
-                    int alsoAcceptedAxisTagCount)
-    {
+    auto test = [&](SkTypeface* typeface,
+                    SkSpan<const Axis> expected,
+                    int alsoAcceptedAxisTagCount) {
         if (!typeface) {
             return;  // Not all SkFontMgr can makeFromStream().
         }
+
+        const int expectedCount = SkToInt(expected.size());
 
         int actualCount = typeface->getVariationDesignParameters({});
         if (actualCount == -1) {
@@ -738,7 +743,7 @@ DEF_TEST(TypefaceAxesParameters, reporter) {
             Axis(SkSetFourByteTag('w','d','t','h'),  50.0f, 100.0f, 200.0f, false),
         };
         sk_sp<SkTypeface> typeface = fm->makeFromStream(std::move(variable), 0);
-        test(typeface.get(), &expected[0], std::size(expected), -1);
+        test(typeface.get(), expected, -1);
     }
 
     // Multiple axes with the same tag (and min, max, default) works.
@@ -756,7 +761,7 @@ DEF_TEST(TypefaceAxesParameters, reporter) {
             Axis(SkSetFourByteTag('w','g','h','t'), 100.0f, 400.0f, 900.0f, false),
         };
         sk_sp<SkTypeface> typeface = fm->makeFromStream(std::move(dupTags), 0);
-        test(typeface.get(), &expected[0], std::size(expected), 1);
+        test(typeface.get(), expected, 1);
     }
 
     // Simple single axis GX variable font.
@@ -770,7 +775,7 @@ DEF_TEST(TypefaceAxesParameters, reporter) {
             Axis(SkSetFourByteTag('w','g','h','t'), 0.5f, 1.0f, 2.0f, true),
         };
         sk_sp<SkTypeface> typeface = fm->makeFromStream(std::move(distortable), 0);
-        test(typeface.get(), &expected[0], std::size(expected), -1);
+        test(typeface.get(), expected, -1);
     }
 }
 
@@ -805,6 +810,24 @@ DEF_TEST(TypefaceCache, reporter) {
         REPORTER_ASSERT(reporter, count(reporter, cache) == 1);
     }
     REPORTER_ASSERT(reporter, t1->unique());
+}
+
+// Typeface IDs key process-wide caches (strikes, blobs), so the generator must never hand out 0
+// or an ID it already issued, even once 2^32 typefaces have been created
+DEF_TEST(TypefaceIDNeverZeroOrReused, reporter) {
+    std::atomic<uint64_t> counter{1};
+    const std::optional<SkTypefaceID> firstID = SkTypefaceCache::NextTypefaceID(&counter);
+    REPORTER_ASSERT(reporter, firstID == 1u, "firstID=0x%x", firstID.value_or(0));
+    // Skip ahead to the last representable ID instead of creating 2^32 typefaces
+    counter.store(UINT32_MAX);
+    const std::optional<SkTypefaceID> lastID = SkTypefaceCache::NextTypefaceID(&counter);
+    REPORTER_ASSERT(reporter, lastID == UINT32_MAX, "lastID=0x%x", lastID.value_or(0));
+
+    // Exhaustion must be reported rather than wrapping to 0 and then to IDs already in use
+    for (int i = 0; i < 2; ++i) {
+        const std::optional<SkTypefaceID> id = SkTypefaceCache::NextTypefaceID(&counter);
+        REPORTER_ASSERT(reporter, !id.has_value(), "after the last ID got 0x%x", id.value_or(0));
+    }
 }
 
 static void check_serialize_behaviors(sk_sp<SkTypeface> tf, skiatest::Reporter* reporter) {
@@ -917,4 +940,58 @@ DEF_TEST(CustomTypeface_invalid_glyphid, reporter) {
 
     REPORTER_ASSERT(reporter, bounds[0] == SkRect::MakeLTRB(10, 20, 30, 40));
     REPORTER_ASSERT(reporter, bounds[1] == SkRect::MakeLTRB(0, 0, 0, 0));
+}
+
+namespace {
+
+// A typeface that says its tables are `size` bytes long, but only ever writes `written` of them.
+class PartialTableTypeface : public TestEmptyTypeface {
+public:
+    PartialTableTypeface(size_t size, size_t written) : fSize(size), fWritten(written) {}
+
+protected:
+    size_t onGetTableData(SkFontTableTag, size_t offset, size_t length, void* data) const override {
+        if (offset > fSize) {
+            return 0;
+        }
+        length = std::min(length, fSize - offset);
+        if (!data) {
+            return length;
+        }
+        length = std::min(length, fWritten);
+        memset(data, 0x5A, length);
+        return length;
+    }
+
+private:
+    const size_t fSize;
+    const size_t fWritten;
+};
+
+}  // namespace
+
+// The default SkTypeface::onCopyTableData() must not return a table it could not read in full:
+// the rest of the SkData would be uninitialized memory.
+DEF_TEST(TypefaceCopyTableDataPartialRead, reporter) {
+    static constexpr SkFontTableTag kTag = SkSetFourByteTag('t', 'e', 's', 't');
+    static constexpr size_t kSize = 16;
+
+    sk_sp<SkTypeface> complete(new PartialTableTypeface(kSize, kSize));
+    sk_sp<SkData> data = complete->copyTableData(kTag);
+    REPORTER_ASSERT(reporter, data);
+    if (data) {
+        REPORTER_ASSERT(reporter, data->size() == kSize);
+        for (uint8_t byte : data->byteSpan()) {
+            REPORTER_ASSERT(reporter, byte == 0x5A);
+        }
+    }
+
+    sk_sp<SkTypeface> partial(new PartialTableTypeface(kSize, kSize / 2));
+    REPORTER_ASSERT(reporter, !partial->copyTableData(kTag));
+
+    sk_sp<SkTypeface> unreadable(new PartialTableTypeface(kSize, 0));
+    REPORTER_ASSERT(reporter, !unreadable->copyTableData(kTag));
+
+    sk_sp<SkTypeface> missing(new PartialTableTypeface(0, 0));
+    REPORTER_ASSERT(reporter, !missing->copyTableData(kTag));
 }

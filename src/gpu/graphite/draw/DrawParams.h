@@ -19,6 +19,7 @@
 #include "src/gpu/graphite/geom/NonMSAAClip.h"
 #include "src/gpu/graphite/geom/Rect.h"
 #include "src/gpu/graphite/geom/Transform.h"
+#include "src/partition_alloc/raw_ptr_exclusion.h"
 
 #if defined(SK_ENABLE_SPARSE_STRIPS)
 #include "src/gpu/graphite/sparse_strips/SparseStripsConfig.h"
@@ -170,7 +171,8 @@ public:
                const Clip& clip,
                DrawOrder drawOrder,
                const StrokeStyle* stroke,
-               BarrierType barrierBeforeDraws)
+               BarrierType barrierBeforeDraws,
+               bool readsDst)
             : fTransform(transform)
             , fGeometry(geometry)
             , fDrawBounds(clip.drawBounds())
@@ -178,6 +180,7 @@ public:
             , fScissor(clip.scissor())
             , fOrder(drawOrder)
             , fBarrierBeforeDraws(barrierBeforeDraws)
+            , fReadsDst(readsDst)
             , fStroke(stroke ? std::optional<StrokeStyle>(*stroke) : std::nullopt) {}
 
     const Transform& transform() const { return fTransform; }
@@ -189,6 +192,7 @@ public:
     Rect drawBounds() const { return fDrawBounds; }
     Rect transformedShapeBounds() const { return fTransformedShapeBounds; }
     BarrierType barrierBeforeDraws() const {return fBarrierBeforeDraws; }
+    bool readsDst() const { return fReadsDst; }
     const SkIRect& scissor() const { return fScissor; }
 
     // Optional stroke parameters if the geometry is stroked instead of filled
@@ -215,13 +219,18 @@ public:
 private:
     friend class ClipStack; // For updating clip and order components on depth only draws
 
-    const Transform& fTransform; // Lifetime of the transform must be held longer than the geometry
+    // Lifetime of the transform must be held longer than the geometry
+    // RAW_PTR_EXCLUSION: Performance: -0.71% on MotionMark.
+    RAW_PTR_EXCLUSION const Transform& fTransform;
     Geometry         fGeometry;
     Rect             fDrawBounds;
     Rect             fTransformedShapeBounds;
     SkIRect          fScissor;
     DrawOrder        fOrder;
     BarrierType      fBarrierBeforeDraws;
+    // Retained from recordDraw (DstUsage::kDstReadRequired) so RenderStep::getScissor can restrict
+    // dst-reading draws to the copied dst bounds when DstReadStrategy::kTextureCopy is active.
+    bool fReadsDst;
 
     std::optional<StrokeStyle> fStroke; // Not present implies fill
 };
