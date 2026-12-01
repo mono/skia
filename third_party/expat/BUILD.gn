@@ -28,9 +28,7 @@ if (skia_use_system_expat) {
 
     # Expat has known strict aliasing violations that compilers cannot
     # reliably diagnose, so upstream requires -fno-strict-aliasing.
-    if (!is_win) {
-      cflags = [ "-fno-strict-aliasing" ]
-    }
+    configs = [ "../../gn/skia:no_strict_aliasing" ]
 
     sources = [
       "$_src/expat/lib/ascii.h",
