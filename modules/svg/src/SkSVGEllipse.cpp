@@ -52,3 +52,7 @@ void SkSVGEllipse::onDraw(SkCanvas* canvas, const SkSVGLengthContext& lctx,
 SkPath SkSVGEllipse::onAsPath(const SkSVGRenderContext& ctx) const {
     return this->mapToParent(SkPath::Oval(this->resolve(ctx.lengthContext())));
 }
+
+SkRect SkSVGEllipse::onTransformableObjectBoundingBox(const SkSVGRenderContext& ctx) const {
+    return this->resolve(ctx.lengthContext());
+}
