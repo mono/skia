@@ -50,6 +50,19 @@ constexpr char kSeededColor[] = R"EOF(
 </svg>
 )EOF";
 
+// A radialGradient in the default objectBoundingBox units, filling an ellipse.
+constexpr char kEllipseGradient[] = R"EOF(
+<svg width="100" height="100" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <radialGradient id="g">
+            <stop offset="0" stop-color="green"/>
+            <stop offset="1" stop-color="green"/>
+        </radialGradient>
+    </defs>
+    <ellipse cx="50" cy="50" rx="40" ry="30" fill="url(#g)"/>
+</svg>
+)EOF";
+
 sk_sp<SkSVGDOM> parse(const char* svg) {
     auto stream = SkMemoryStream::MakeDirect(svg, strlen(svg));
     auto dom = SkSVGDOM::Builder().make(*stream);
@@ -95,4 +108,19 @@ DEF_TEST(Svg_PaintServer_SeededCurrentColor, r) {
 
     REPORTER_ASSERT(r, bm.getColor(25, 50) == kGreen);  // fill="currentColor"
     REPORTER_ASSERT(r, bm.getColor(75, 50) == kGreen);  // fill="url(#g)"
+}
+
+// The gradient is sized to the ellipse's box, as it is for a circle or a rect.
+DEF_TEST(Svg_PaintServer_EllipseObjectBoundingBox, r) {
+    auto dom = parse(kEllipseGradient);
+    REPORTER_ASSERT(r, dom);
+
+    SkBitmap bm;
+    bm.allocN32Pixels(100, 100);
+    bm.eraseColor(SK_ColorWHITE);
+    SkCanvas canvas(bm);
+    dom->render(&canvas);
+
+    REPORTER_ASSERT(r, bm.getColor(50, 50) == kGreen);         // inside the ellipse
+    REPORTER_ASSERT(r, bm.getColor(50, 10) == SK_ColorWHITE);  // above it
 }
