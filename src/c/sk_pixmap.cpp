@@ -57,7 +57,7 @@ void sk_pixmap_get_info(const sk_pixmap_t* cpixmap, sk_imageinfo_t* cinfo) {
 }
 
 void sk_pixmap_get_info_without_colorspace(const sk_pixmap_t* cpixmap, sk_imageinfo_t* cinfo) {
-    *cinfo = ToImageInfoWithoutColorSpace(AsPixmap(cpixmap)->info());
+    *cinfo = ToImageInfo(AsPixmap(cpixmap)->info(), /*includeColorSpace=*/false);
 }
 
 size_t sk_pixmap_get_row_bytes(const sk_pixmap_t* cpixmap) {

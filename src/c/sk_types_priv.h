@@ -328,19 +328,14 @@ static inline SkImageInfo AsImageInfo(const sk_imageinfo_t* info) {
         (SkAlphaType)info->alphaType,
         sk_ref_sp(AsColorSpace(info->colorspace))); 
 }
-static inline sk_imageinfo_t ToImageInfoWithoutColorSpace(const SkImageInfo& info) {
+static inline sk_imageinfo_t ToImageInfo(const SkImageInfo& info, bool includeColorSpace = true) {
     return {
-        nullptr,
+        includeColorSpace ? ToColorSpace(info.refColorSpace().release()) : nullptr,
         info.width(),
         info.height(),
         (sk_colortype_t)info.colorType(),
         (sk_alphatype_t)info.alphaType(),
     };
-}
-static inline sk_imageinfo_t ToImageInfo(const SkImageInfo& info) {
-    auto cinfo = ToImageInfoWithoutColorSpace(info);
-    cinfo.colorspace = ToColorSpace(info.refColorSpace().release());
-    return cinfo;
 }
 static inline const SkImageInfo* ToImageInfo(const sk_imageinfo_t* cinfo) {
     return reinterpret_cast<const SkImageInfo*>(cinfo);

@@ -31,7 +31,7 @@ void sk_bitmap_get_info(sk_bitmap_t* cbitmap, sk_imageinfo_t* info) {
 }
 
 void sk_bitmap_get_info_without_colorspace(const sk_bitmap_t* cbitmap, sk_imageinfo_t* info) {
-    *info = ToImageInfoWithoutColorSpace(AsBitmap(cbitmap)->info());
+    *info = ToImageInfo(AsBitmap(cbitmap)->info(), /*includeColorSpace=*/false);
 }
 
 void* sk_bitmap_get_pixels(sk_bitmap_t* cbitmap, size_t* length) {
