@@ -87,16 +87,28 @@ int sk_codec_output_scanline(sk_codec_t* codec, int inputScanline) {
     return AsCodec(codec)->outputScanline(inputScanline);
 }
 
+static int FrameInfoCount(SkCodec* codec) {
+    const int count = codec->getFrameCount();
+    SkASSERT(count >= 0);
+    // Match the vector overload: a single frame without metadata is not animated.
+    if (count <= 0 || (count == 1 && !codec->getFrameInfo(0, nullptr))) {
+        return 0;
+    }
+    return count;
+}
+
 int sk_codec_get_frame_count(sk_codec_t* codec) {
-    return AsCodec(codec)->getFrameInfo().size();
+    return FrameInfoCount(AsCodec(codec));
 }
 
 void sk_codec_get_frame_info(sk_codec_t* codec, sk_codec_frameinfo_t* frameInfo) {
-    std::vector<SkCodec::FrameInfo> frames = AsCodec(codec)->getFrameInfo();
-    size_t size = frames.size();
+    SkCodec* skcodec = AsCodec(codec);
+    const int count = FrameInfoCount(skcodec);
     SkCodec::FrameInfo* cframes = AsFrameInfo(frameInfo);
-    for (size_t i = 0; i < size; i++)
-        cframes[i] = frames[i];
+    for (int i = 0; i < count; ++i) {
+        cframes[i] = {};
+        SkAssertResult(skcodec->getFrameInfo(i, &cframes[i]));
+    }
 }
 
 bool sk_codec_get_frame_info_for_index(sk_codec_t* codec, int index, sk_codec_frameinfo_t* frameInfo) {
