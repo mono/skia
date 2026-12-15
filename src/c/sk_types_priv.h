@@ -328,9 +328,9 @@ static inline SkImageInfo AsImageInfo(const sk_imageinfo_t* info) {
         (SkAlphaType)info->alphaType,
         sk_ref_sp(AsColorSpace(info->colorspace))); 
 }
-static inline sk_imageinfo_t ToImageInfo(const SkImageInfo info) {
+static inline sk_imageinfo_t ToImageInfo(const SkImageInfo& info, bool includeColorSpace = true) {
     return {
-        ToColorSpace(info.refColorSpace().release()),
+        includeColorSpace ? ToColorSpace(info.refColorSpace().release()) : nullptr,
         info.width(),
         info.height(),
         (sk_colortype_t)info.colorType(),
