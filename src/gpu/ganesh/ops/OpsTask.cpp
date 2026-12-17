@@ -735,7 +735,7 @@ GrRenderTask::ExecutionResult OpsTask::onExecute(GrOpFlushState* flushState) {
 
     GrSurfaceProxyView dstView(sk_ref_sp(this->target(0)), fTargetOrigin, fTargetSwizzle);
 
-    bool allSucceeded = true;
+    [[maybe_unused]] bool allSucceeded = true;
     // Draw all the generated geometry.
     for (const auto& chain : fOpChains) {
         if (!chain.shouldExecute()) {
@@ -759,7 +759,11 @@ GrRenderTask::ExecutionResult OpsTask::onExecute(GrOpFlushState* flushState) {
     flushState->gpu()->submit(renderPass);
     flushState->setOpsRenderPass(nullptr);
 
+#if defined(SK_LEGACY_FLUSH_FAILURE)
+    return ExecutionResult::RanAndSucceeded();
+#else
     return ExecutionResult::Ran(allSucceeded);
+#endif
 }
 
 void OpsTask::setColorLoadOp(GrLoadOp op, std::array<float, 4> color) {
@@ -1011,7 +1015,7 @@ void OpsTask::gatherProxyIntervals(GrResourceAllocator* alloc) const {
         // they can be recycled. This is a bit unfortunate because a flush can proceed in waves
         // with sub-flushes. The deferred proxies only need to be pinned from the start of
         // the sub-flush in which they appear.
-        alloc->addInterval(fDeferredProxies[i], 0, 0, GrResourceAllocator::ActualUse::kNo,
+        alloc->addInterval(fDeferredProxies[i].get(), 0, 0, GrResourceAllocator::ActualUse::kNo,
                            GrResourceAllocator::AllowRecycling::kYes);
     }
 

@@ -9,7 +9,6 @@
 
 #include "include/private/SkAssert.h"
 #include "src/gpu/graphite/ScratchResourceManager.h"
-#include "src/gpu/graphite/Texture.h"  // IWYU pragma: keep
 
 namespace skgpu::graphite {
 
@@ -26,9 +25,9 @@ Task::Status DrawTask::prepareResources(ResourceProvider* resourceProvider,
         // read count before snap() was called. The target may have already been instantiated if
         // we've processed this task's children before.
         SkASSERT(!fTarget->isLazy());
-        // Even though we may discard the task, we always want to mark it as in-use to track the
-        // pending reads to know when to return the texture.;
-        scratchManager->markResourceInUse(this);
+        // Even though we may discard the task, we always want to mark its target as in-use to
+        // track the pending reads and know when to return the texture.
+        scratchManager->markResourceInUse(fTarget.get());
 
         if (fPrepared) {
             // If the task has already had prepareResources() called once, it should have had
@@ -49,17 +48,6 @@ Task::Status DrawTask::prepareResources(ResourceProvider* resourceProvider,
     // trigger returns of any grand-child resources. The above markResourceInUse() should happen
     // above this so that pending returns are handled in caller's scope.
     return fChildTasks.prepareResources(resourceProvider, scratchManager, rteDict);
-}
-
-void DrawTask::onUseCompleted(ScratchResourceManager* scratchManager) {
-    // Now that the render task has completed, actually decrement the read count of the target proxy
-    // If the count hits zero, this was the last pending read that needed to use the DrawTask's
-    // results so we can return the texture to the ScratchResourceManager for reuse.
-    SkASSERT(!fTarget->isLazy() && fTarget->isInstantiated());
-    SkASSERT(scratchManager->pendingReadCount(fTarget.get()) > 0);
-    if (scratchManager->removePendingRead(fTarget.get())) {
-        scratchManager->returnTexture(fTarget->refTexture());
-    }
 }
 
 Task::Status DrawTask::addCommands(Context* ctx,
