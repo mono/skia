@@ -33,5 +33,11 @@ skresources_resource_provider_t* skresources_caching_resource_provider_proxy_mak
     return ToSkResourcesResourceProvider(skresources::CachingResourceProvider::Make(sk_ref_sp(AsSkResourcesResourceProvider(rp))).release());
 }
 skresources_resource_provider_t* skresources_data_uri_resource_provider_proxy_make(skresources_resource_provider_t* rp, bool predecode) {
-    return ToSkResourcesResourceProvider(skresources::DataURIResourceProviderProxy::Make(sk_ref_sp(AsSkResourcesResourceProvider(rp)), predecode ? skresources::ImageDecodeStrategy::kPreDecode : skresources::ImageDecodeStrategy::kLazyDecode).release());
+    return skresources_data_uri_resource_provider_proxy_make_with_fontmgr(rp, predecode, nullptr);
+}
+skresources_resource_provider_t* skresources_data_uri_resource_provider_proxy_make_with_fontmgr(skresources_resource_provider_t* rp, bool predecode, sk_fontmgr_t* fontmgr) {
+    return ToSkResourcesResourceProvider(skresources::DataURIResourceProviderProxy::Make(
+            sk_ref_sp(AsSkResourcesResourceProvider(rp)),
+            predecode ? skresources::ImageDecodeStrategy::kPreDecode : skresources::ImageDecodeStrategy::kLazyDecode,
+            sk_ref_sp(AsFontMgr(fontmgr))).release());
 }

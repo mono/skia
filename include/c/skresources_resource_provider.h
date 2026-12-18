@@ -26,6 +26,7 @@ SK_C_API sk_typeface_t* skresources_resource_provider_load_typeface(skresources_
 SK_C_API skresources_resource_provider_t* skresources_file_resource_provider_make(sk_string_t* base_dir, bool predecode);
 SK_C_API skresources_resource_provider_t* skresources_caching_resource_provider_proxy_make(skresources_resource_provider_t* rp);
 SK_C_API skresources_resource_provider_t* skresources_data_uri_resource_provider_proxy_make(skresources_resource_provider_t* rp, bool predecode);
+SK_C_API skresources_resource_provider_t* skresources_data_uri_resource_provider_proxy_make_with_fontmgr(skresources_resource_provider_t* rp, bool predecode, sk_fontmgr_t* fontmgr);
 
 SK_C_PLUS_PLUS_END_GUARD
 
