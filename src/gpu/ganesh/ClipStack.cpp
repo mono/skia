@@ -227,16 +227,16 @@ GrClipEdgeType get_clip_edge_type(SkClipOp op, GrAA aa) {
     }
 }
 
-static uint32_t kInvalidGenID  = 0;
-static uint32_t kEmptyGenID    = 1;
-static uint32_t kWideOpenGenID = 2;
+static constexpr uint64_t kInvalidGenID  = 0;
+static constexpr uint64_t kEmptyGenID    = 1;
+static constexpr uint64_t kWideOpenGenID = 2;
 
-uint32_t next_gen_id() {
+uint64_t next_gen_id() {
     // 0-2 are reserved for invalid, empty & wide-open
-    static const uint32_t kFirstUnreservedGenID = 3;
-    static std::atomic<uint32_t> nextID{kFirstUnreservedGenID};
+    static constexpr uint64_t kFirstUnreservedGenID = 3;
+    static std::atomic<uint64_t> nextID{kFirstUnreservedGenID};
 
-    uint32_t id;
+    uint64_t id;
     do {
         id = nextID.fetch_add(1, std::memory_order_relaxed);
     } while (id < kFirstUnreservedGenID);
@@ -419,7 +419,7 @@ GrSurfaceProxyView render_sw_mask(GrRecordingContext* context,
 
 void render_stencil_mask(GrRecordingContext* rContext,
                          skgpu::ganesh::SurfaceDrawContext* sdc,
-                         uint32_t genID,
+                         uint64_t genID,
                          const SkIRect& bounds,
                          const skgpu::ganesh::ClipStack::Element** elements,
                          int count,
@@ -803,12 +803,13 @@ ClipStack::Mask::Mask(const SaveRecord& current, const SkIRect& drawBounds)
     // The gen ID should not be invalid, empty, or wide open, since those do not require masks
     SkASSERT(fGenID != kInvalidGenID && fGenID != kEmptyGenID && fGenID != kWideOpenGenID);
 
-    UniqueKey::Builder builder(&fKey, kDomain, 5, "clip_mask");
-    builder[0] = fGenID;
-    builder[1] = drawBounds.fLeft;
-    builder[2] = drawBounds.fRight;
-    builder[3] = drawBounds.fTop;
-    builder[4] = drawBounds.fBottom;
+    UniqueKey::Builder builder(&fKey, kDomain, 6, "clip_mask");
+    builder[0] = static_cast<uint32_t>(fGenID);
+    builder[1] = static_cast<uint32_t>(fGenID >> 32);
+    builder[2] = drawBounds.fLeft;
+    builder[3] = drawBounds.fRight;
+    builder[4] = drawBounds.fTop;
+    builder[5] = drawBounds.fBottom;
     SkASSERT(fKey.isValid());
 
     SkDEBUGCODE(fOwner = &current;)
@@ -864,7 +865,7 @@ ClipStack::SaveRecord::SaveRecord(const SaveRecord& prior,
     SkASSERT(startingElementIndex >= prior.fStartingElementIndex);
 }
 
-uint32_t ClipStack::SaveRecord::genID() const {
+uint64_t ClipStack::SaveRecord::genID() const {
     if (fState == ClipState::kEmpty) {
         return kEmptyGenID;
     } else if (fState == ClipState::kWideOpen) {
@@ -1444,10 +1445,24 @@ GrClip::Effect ClipStack::apply(GrRecordingContext* rContext,
                 // bounds match, nothing else needs to be done.
                 bool fullyApplied = false;
 
-                // First check if the op knows how to apply this clip internally.
+                // First check if the op knows how to apply this clip internally. RawElement's
+                // simplify() already promoted non-AA shapes to AA when fForceAA is true (except
+                // axis-aligned rects, which stay as non-AA scissors with rounded outerBounds).
                 SkASSERT(!e.shape().inverted());
+#if !defined(SK_GANESH_LEGACY_FRACTIONAL_NONAA_CLIP_RECT)
+                GrShape snappedRectShape;
+                const GrShape* shape = &e.shape();
+                if (e.isSnappedNonAARect()) {
+                    // Replace the shape passed to clipToShape() with e.outerBounds() so internal
+                    // op clipping and CPU bounds agree on fractional non-AA rects.
+                    snappedRectShape.setRect(SkRect::Make(e.outerBounds()));
+                    shape = &snappedRectShape;
+                }
+                auto result = op->clipToShape(sdc, e.op(), e.localToDevice(), *shape, e.aa());
+#else
                 auto result = op->clipToShape(sdc, e.op(), e.localToDevice(), e.shape(),
                                               GrAA(e.aa() == GrAA::kYes || fForceAA));
+#endif
                 if (result != GrDrawOp::ClipResult::kFail) {
                     if (result == GrDrawOp::ClipResult::kClippedOut) {
                         return Effect::kClippedOut;
@@ -1513,7 +1528,13 @@ GrClip::Effect ClipStack::apply(GrRecordingContext* rContext,
         SkAssertResult(scissorBounds.intersect(draw.outerBounds()));
     }
     if (!GrClip::IsInsideClip(scissorBounds, *bounds, draw.aa())) {
+#if !defined(SK_GANESH_LEGACY_FRACTIONAL_NONAA_CLIP_RECT)
+        if (!out->hardClip().addScissor(scissorBounds, bounds)) {
+            return Effect::kClippedOut;
+        }
+#else
         out->hardClip().addScissor(scissorBounds, bounds);
+#endif
     }
     if (!windowRects.empty()) {
         out->hardClip().addWindowRectangles(windowRects, GrWindowRectsState::Mode::kExclusive);
@@ -1528,6 +1549,12 @@ GrClip::Effect ClipStack::apply(GrRecordingContext* rContext,
         bool hasSWMask = false;
         if ((sdc->numSamples() <= 1 && !sdc->canUseDynamicMSAA() && maskRequiresAA) ||
             stencilUnavailable) {
+            // The SW mask is only valid inside scissorBounds, so always scissor the draw to
+            // prevent ops whose GPU geometry rasterizes past op->bounds() from sampling outside
+            // the mask subset.
+            if (!out->hardClip().addScissor(scissorBounds, bounds)) {
+                return Effect::kClippedOut;
+            }
             // Must use a texture mask to represent the combined clip elements since the stencil
             // cannot be used, or cannot handle smooth clips.
             std::tie(hasSWMask, clipFP) = GetSWMaskFP(
@@ -1541,6 +1568,13 @@ GrClip::Effect ClipStack::apply(GrRecordingContext* rContext,
                             "Draw will be ignored.\n");
                 return Effect::kClippedOut;
             } else {
+#if !defined(SK_GANESH_LEGACY_FRACTIONAL_NONAA_CLIP_RECT)
+                // The stencil mask is only cleared and rendered inside scissorBounds, so always
+                // scissor the draw to prevent any AA/MSAA fringe from testing stale stencil bits.
+                if (!out->hardClip().addScissor(scissorBounds, bounds)) {
+                    return Effect::kClippedOut;
+                }
+#endif
                 // Rasterize the remaining elements to the stencil buffer
                 render_stencil_mask(rContext, sdc, cs.genID(), scissorBounds,
                                     elementsForMask.begin(), elementsForMask.size(), out);
@@ -1622,7 +1656,7 @@ void ClipStack::clip(RawElement&& element) {
 
     bool wasDeferred;
     SaveRecord& save = this->writableSaveRecord(&wasDeferred);
-    SkDEBUGCODE(uint32_t oldGenID = save.genID();)
+    SkDEBUGCODE(uint64_t oldGenID = save.genID();)
     SkDEBUGCODE(int elementCount = fElements.count();)
     if (!save.addElement(std::move(element), &fElements)) {
         if (wasDeferred) {
@@ -1692,11 +1726,9 @@ GrFPResult ClipStack::GetSWMaskFP(GrRecordingContext* context, Mask::Stack* mask
     auto m = SkMatrix::Translate(-maskBounds.fLeft, -maskBounds.fTop);
     auto subset = SkRect::Make(bounds);
     subset.offset(-maskBounds.fLeft, -maskBounds.fTop);
-    // We scissor to bounds. The mask's texel centers are aligned to device space
-    // pixel centers. Hence this domain of texture coordinates.
-    auto domain = subset.makeInset(0.5, 0.5);
+    // Omit domain so GrTextureEffect enforces subset clamp/border on approx-fit masks.
     auto fp = GrTextureEffect::MakeSubset(std::move(maskProxy), kPremul_SkAlphaType, m,
-                                          samplerState, subset, domain, *context->priv().caps());
+                                          samplerState, subset, *context->priv().caps());
     fp = GrFragmentProcessor::DeviceSpace(std::move(fp));
 
     // Must combine the coverage sampled from the texture effect with the previous coverage
